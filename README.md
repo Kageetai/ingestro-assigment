@@ -6,3 +6,8 @@ Use `import-data.csv` as an example. If it is missing, run
 
 The grid uses the file’s headers and preserves the source values. It checks
 recognized customer columns when present and can filter to affected rows. Hover over a highlighted cell for its validation message.
+
+## Important files
+
+- [Design Document](DESIGN.md)
+- [Screen recording](screen-recording.mp4)
