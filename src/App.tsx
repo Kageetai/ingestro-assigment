@@ -1,122 +1,156 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CellStyleModule,
+  ClientSideRowModelModule,
+  ExternalFilterModule,
+  TextFilterModule,
+  TooltipModule,
+  themeQuartz,
+  type ColDef,
+  type IRowNode,
+} from "ag-grid-community";
+import { AgGridReact } from "ag-grid-react";
+import type { ImportResult, ImportRow } from "./validation";
+import "./App.css";
 
-function App() {
-  const [count, setCount] = useState(0)
+const modules = [
+  CellStyleModule,
+  ClientSideRowModelModule,
+  ExternalFilterModule,
+  TextFilterModule,
+  TooltipModule,
+];
+const defaultColDef: ColDef<ImportRow> = {
+  filter: "agTextColumnFilter",
+  cellDataType: "text",
+};
+const theme = themeQuartz.withParams({
+  accentColor: "#315bd4",
+  borderColor: "#dde3ed",
+  fontFamily: "inherit",
+  headerBackgroundColor: "#f3f6fb",
+  oddRowBackgroundColor: "#fafbfd",
+});
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+const doesExternalFilterPass = ({ data }: IRowNode<ImportRow>) =>
+  Boolean(data?.issues);
 
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank" rel="noreferrer">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank" rel="noreferrer">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank" rel="noreferrer">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank" rel="noreferrer">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank" rel="noreferrer">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank" rel="noreferrer">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function buildColumnDefs(headers: string[] | undefined): ColDef<ImportRow>[] {
+  return (headers ?? []).map((header, index): ColDef<ImportRow> => {
+    const issueFor = (row?: ImportRow) => row?.issues?.[index];
+    return {
+      colId: String(index),
+      headerName: header,
+      valueGetter: ({ data }) => data?.values[index],
+      flex: header === "email" ? 2 : 1,
+      minWidth: header === "email" ? 235 : 125,
+      cellClassRules: {
+        "invalid-cell": ({ data }) => Boolean(issueFor(data)),
+      },
+      tooltipValueGetter: ({ data }) => issueFor(data),
+    };
+  });
 }
 
-export default App
+function App() {
+  const [file, setFile] = useState<File>();
+  const [result, setResult] = useState<ImportResult>();
+  const [error, setError] = useState("");
+  const [issuesOnly, setIssuesOnly] = useState(false);
+  const headers = result?.headers;
+
+  useEffect(() => {
+    if (!file) return;
+
+    const worker = new Worker(
+      new URL("./import-data.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    worker.onmessage = ({
+      data,
+    }: MessageEvent<ImportResult | { error: string }>) => {
+      if ("error" in data) setError(data.error);
+      else setResult(data);
+      worker.terminate();
+    };
+    worker.onerror = () => {
+      setError("The CSV import worker stopped unexpectedly.");
+      worker.terminate();
+    };
+    worker.postMessage(file);
+    return () => worker.terminate();
+  }, [file]);
+
+  const columnDefs = useMemo(() => buildColumnDefs(headers), [headers]);
+
+  const isExternalFilterPresent = useCallback(() => issuesOnly, [issuesOnly]);
+
+  return (
+    <main className="import-review">
+      <header>
+        <h1>Import review</h1>
+        <p role="status">
+          {!file ? (
+            "Choose a CSV to review."
+          ) : result ? (
+            `${result.rows.length.toLocaleString()} rows · ${result.issueCount.toLocaleString()} with issues`
+          ) : error ? (
+            "Import failed"
+          ) : (
+            <>
+              <span className="import-spinner" aria-hidden="true" />
+              Loading and validating {file.name}…
+            </>
+          )}
+        </p>
+      </header>
+      <div className="review-tools">
+        <label>
+          CSV file
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            onChange={(event) => {
+              const selectedFile = event.currentTarget.files?.[0];
+              if (!selectedFile) return;
+              setResult(undefined);
+              setError("");
+              setIssuesOnly(false);
+              setFile(selectedFile);
+            }}
+          />
+        </label>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {result && (
+        <>
+          <div className="review-tools">
+            <label>
+              <input
+                type="checkbox"
+                checked={issuesOnly}
+                onChange={(event) => setIssuesOnly(event.target.checked)}
+              />
+              Show only rows with issues
+            </label>
+          </div>
+          <section className="review-grid" aria-label="Imported data">
+            <AgGridReact<ImportRow>
+              modules={modules}
+              theme={theme}
+              rowData={result.rows}
+              columnDefs={columnDefs}
+              defaultColDef={defaultColDef}
+              isExternalFilterPresent={isExternalFilterPresent}
+              doesExternalFilterPass={doesExternalFilterPass}
+              animateRows={false}
+              tooltipShowDelay={250}
+            />
+          </section>
+        </>
+      )}
+    </main>
+  );
+}
+
+export default App;
