@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   CellStyleModule,
   ClientSideRowModelModule,
@@ -18,6 +19,7 @@ import {
 import { AgGridReact } from "ag-grid-react";
 import {
   editCell,
+  normalizeCountry,
   validateRows,
   type ImportResult,
   type ImportRow,
@@ -75,8 +77,10 @@ function App() {
   const [error, setError] = useState("");
   const [issuesOnly, setIssuesOnly] = useState(false);
   const [changedRowCount, setChangedRowCount] = useState(0);
+  const [affectedRowCount, setAffectedRowCount] = useState(0);
   const originalRows = useRef(new Map<ImportRow, string[]>());
   const gridRef = useRef<AgGridReact<ImportRow>>(null);
+  const normalizeDialog = useRef<HTMLDialogElement>(null);
   const headers = result?.headers;
   const getRowClass = useCallback(
     ({ data }: RowClassParams<ImportRow>) =>
@@ -107,8 +111,22 @@ function App() {
   }, [file]);
 
   const columnDefs = useMemo(() => buildColumnDefs(headers), [headers]);
+  const countryColumns = useMemo(
+    () =>
+      headers?.flatMap((header, index) =>
+        header === "country" ? [index] : [],
+      ) ?? [],
+    [headers],
+  );
 
   const isExternalFilterPresent = useCallback(() => issuesOnly, [issuesOnly]);
+
+  function trackChangedRow(row: ImportRow, original: string[]) {
+    const changed = row.values.some((cell, index) => cell !== original[index]);
+    if (changed) originalRows.current.set(row, original);
+    else originalRows.current.delete(row);
+    return changed;
+  }
 
   function handleCellEdit({
     api,
@@ -125,13 +143,16 @@ function App() {
     const wasChanged = originals.has(data);
     const original = originals.get(data) ?? data.values.slice();
     const issueDelta = editCell(result, data, index, value);
-    const isChanged = data.values.some(
-      (cell, columnIndex) => cell !== original[columnIndex],
-    );
-    if (isChanged) originals.set(data, original);
-    else originals.delete(data);
+    const isChanged = trackChangedRow(data, original);
     setChangedRowCount(originals.size);
     if (wasChanged !== isChanged) api.redrawRows({ rowNodes: [node] });
+    refreshEdits(api, issueDelta);
+  }
+
+  function refreshEdits(
+    api: CellEditRequestEvent<ImportRow>["api"],
+    issueDelta: number,
+  ) {
     if (issueDelta) {
       setResult(
         (current) =>
@@ -145,10 +166,57 @@ function App() {
     if (api.isAnyFilterPresent()) api.onFilterChanged();
   }
 
+  function confirmCountryNormalization() {
+    const api = gridRef.current?.api;
+    const dialog = normalizeDialog.current;
+    if (!result || !api || !dialog) return;
+
+    // Commit any active cell edit before counting rows with at least one replacement.
+    api.stopEditing();
+    let count = 0;
+    for (const row of result.rows) {
+      if (
+        countryColumns.some((index) => countryReplacement(row.values[index]))
+      ) {
+        count++;
+      }
+    }
+    // Render the count before the dialog opens and receives focus.
+    flushSync(() => setAffectedRowCount(count));
+    dialog.showModal();
+  }
+
+  function normalizeCountries() {
+    const api = gridRef.current?.api;
+    if (!result || !api) return;
+
+    let issueDelta = 0;
+    let edited = false;
+    for (const row of result.rows) {
+      for (const index of countryColumns) {
+        const normalized = countryReplacement(row.values[index]);
+        if (normalized === undefined) continue;
+
+        // Keep the pre-edit snapshot even if an earlier manual or bulk edit changed this row.
+        const original = originalRows.current.get(row) ?? row.values.slice();
+        issueDelta += editCell(result, row, index, normalized);
+        trackChangedRow(row, original);
+        edited = true;
+      }
+    }
+    if (!edited) return;
+
+    // Refresh once after the batch so highlighting, issue totals, and filters reflect all edits.
+    setChangedRowCount(originalRows.current.size);
+    api.redrawRows();
+    refreshEdits(api, issueDelta);
+  }
+
   function undoAllChanges() {
     const api = gridRef.current?.api;
     if (!result || !api || !originalRows.current.size) return;
 
+    // Discard any active edit, then revalidate the restored values to rebuild issue counts.
     api.stopEditing(true);
     const restored = validateRows(
       result.headers,
@@ -224,6 +292,43 @@ function App() {
               </button>
             </div>
           </div>
+          <div className="review-tools">
+            {countryColumns.length > 0 && (
+              <button
+                type="button"
+                onClick={confirmCountryNormalization}
+                disabled={!result.rows.length}
+              >
+                Normalize country codes
+              </button>
+            )}
+          </div>
+          <dialog
+            ref={normalizeDialog}
+            className="normalize-dialog"
+            aria-labelledby="normalize-title"
+            aria-describedby="normalize-description"
+            onClose={({ currentTarget }) => {
+              const confirmed = currentTarget.returnValue === "normalize";
+              currentTarget.returnValue = "";
+              if (confirmed) normalizeCountries();
+            }}
+          >
+            <h2 id="normalize-title">Normalize country codes?</h2>
+            <p id="normalize-description">
+              {affectedRowCount === 0
+                ? "No country codes need normalization."
+                : `This will replace country values in ${affectedRowCount.toLocaleString()} ${affectedRowCount === 1 ? "row" : "rows"} with uppercase two-letter country codes.`}
+            </p>
+            <form method="dialog">
+              <button value="cancel">
+                {affectedRowCount ? "Cancel" : "Close"}
+              </button>
+              {affectedRowCount > 0 && (
+                <button value="normalize">Normalize</button>
+              )}
+            </form>
+          </dialog>
           <section className="review-grid" aria-label="Imported data">
             <AgGridReact<ImportRow>
               ref={gridRef}
@@ -248,3 +353,8 @@ function App() {
 }
 
 export default App;
+
+function countryReplacement(value: string) {
+  const normalized = normalizeCountry(value);
+  return normalized === value ? undefined : normalized;
+}

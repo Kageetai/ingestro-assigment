@@ -73,3 +73,33 @@
 .review-grid .ag-row.changed-row {
   background-color: #e7f1ff;
 }
+
+.normalize-dialog {
+  max-inline-size: min(28rem, calc(100% - 32px));
+  padding: 24px;
+  border: 1px solid #dde3ed;
+  border-radius: 8px;
+}
+
+.normalize-dialog:modal {
+  /* eslint-disable-next-line css/use-baseline -- Scroll containment progressively enhances the native modal. */
+  overscroll-behavior: contain;
+}
+
+.normalize-dialog::backdrop {
+  overflow: hidden;
+  /* eslint-disable-next-line css/use-baseline -- Scroll containment progressively enhances the native backdrop. */
+  overscroll-behavior: contain;
+  background: rgb(18 27 43 / 45%);
+}
+
+.normalize-dialog h2 {
+  margin: 0 0 8px;
+}
+
+.normalize-dialog form {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
