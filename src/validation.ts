@@ -58,6 +58,30 @@ const rules = new Map<string, ValidationRule>([
   ],
 ]);
 
+function duplicateKey(header: string) {
+  if (header === "email") return (value: string) => value.trim().toLowerCase();
+  if (header === "customer_id") return (value: string) => value;
+}
+
+function validateCell(
+  header: string,
+  value: string,
+  rule: ValidationRule,
+  count: number,
+) {
+  const trimmed = value.trim();
+  if (!trimmed) return "Required value is missing";
+  if (value !== trimmed) return "Leading or trailing whitespace";
+  return (
+    rule(value) ??
+    (count > 1
+      ? header === "email"
+        ? "Duplicate email"
+        : "Duplicate customer ID"
+      : undefined)
+  );
+}
+
 export function validateRows(
   headers: string[],
   values: string[][],
@@ -66,12 +90,7 @@ export function validateRows(
     const rule = rules.get(header);
     if (!rule) return [];
 
-    const key =
-      header === "email"
-        ? (value: string) => value.trim().toLowerCase()
-        : header === "customer_id"
-          ? (value: string) => value
-          : undefined;
+    const key = duplicateKey(header);
     const counts = new Map<string, number>();
     if (key) {
       for (const row of values) {
@@ -80,32 +99,20 @@ export function validateRows(
       }
     }
 
-    return [
-      {
-        index,
-        rule,
-        counts,
-        key,
-        duplicateMessage:
-          header === "email" ? "Duplicate email" : "Duplicate customer ID",
-      },
-    ];
+    return [{ header, index, rule, counts, key }];
   });
 
   let issueCount = 0;
   const rows = values.map((row): ImportRow => {
     let issues: RowIssues | undefined;
-    for (const { index, rule, counts, key, duplicateMessage } of columns) {
+    for (const { header, index, rule, counts, key } of columns) {
       const value = row[index];
-      const trimmed = value.trim();
-      const message = !trimmed
-        ? "Required value is missing"
-        : value !== trimmed
-          ? "Leading or trailing whitespace"
-          : (rule(value) ??
-            (key && (counts.get(key(value)) ?? 0) > 1
-              ? duplicateMessage
-              : undefined));
+      const message = validateCell(
+        header,
+        value,
+        rule,
+        key ? (counts.get(key(value)) ?? 0) : 0,
+      );
       if (message) (issues ??= {})[index] = message;
     }
     if (issues) issueCount++;
@@ -113,4 +120,51 @@ export function validateRows(
   });
 
   return { headers, rows, issueCount };
+}
+
+export function editCell(
+  result: ImportResult,
+  row: ImportRow,
+  index: number,
+  value: string,
+) {
+  const previous = row.values[index];
+  row.values[index] = value;
+
+  const header = result.headers[index];
+  const rule = rules.get(header);
+  if (!rule) return 0;
+
+  let issueDelta = 0;
+  const update = (target: ImportRow, count: number) => {
+    const hadIssues = Boolean(target.issues);
+    const message = validateCell(header, target.values[index], rule, count);
+    if (message) {
+      (target.issues ??= {})[index] = message;
+    } else if (target.issues) {
+      delete target.issues[index];
+      if (!Object.keys(target.issues).length) target.issues = undefined;
+    }
+    issueDelta += Number(Boolean(target.issues)) - Number(hadIssues);
+  };
+
+  const key = duplicateKey(header);
+  if (!key) {
+    update(row, 0);
+    return issueDelta;
+  }
+
+  const oldKey = key(previous);
+  const newKey = key(value);
+  const oldMatches: ImportRow[] = [];
+  const newMatches: ImportRow[] = [];
+  for (const candidate of result.rows) {
+    const candidateKey = key(candidate.values[index]);
+    if (newKey && candidateKey === newKey) newMatches.push(candidate);
+    else if (oldKey && candidateKey === oldKey) oldMatches.push(candidate);
+  }
+  if (!newKey) update(row, 0);
+  for (const candidate of oldMatches) update(candidate, oldMatches.length);
+  for (const candidate of newMatches) update(candidate, newMatches.length);
+  return issueDelta;
 }

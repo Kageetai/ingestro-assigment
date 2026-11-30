@@ -3,26 +3,33 @@ import {
   CellStyleModule,
   ClientSideRowModelModule,
   ExternalFilterModule,
+  RenderApiModule,
+  TextEditorModule,
   TextFilterModule,
   TooltipModule,
   themeQuartz,
+  type CellEditRequestEvent,
   type ColDef,
   type IRowNode,
 } from "ag-grid-community";
 import { AgGridReact } from "ag-grid-react";
-import type { ImportResult, ImportRow } from "./validation";
+import { editCell, type ImportResult, type ImportRow } from "./validation";
 import "./App.css";
 
 const modules = [
   CellStyleModule,
   ClientSideRowModelModule,
   ExternalFilterModule,
+  RenderApiModule,
+  TextEditorModule,
   TextFilterModule,
   TooltipModule,
 ];
 const defaultColDef: ColDef<ImportRow> = {
   filter: "agTextColumnFilter",
   cellDataType: "text",
+  editable: true,
+  cellEditor: "agTextCellEditor",
 };
 const theme = themeQuartz.withParams({
   accentColor: "#315bd4",
@@ -85,6 +92,30 @@ function App() {
 
   const isExternalFilterPresent = useCallback(() => issuesOnly, [issuesOnly]);
 
+  function handleCellEdit({
+    api,
+    column,
+    data,
+    newValue,
+  }: CellEditRequestEvent<ImportRow>) {
+    const index = Number(column.getColId());
+    const value = newValue ?? "";
+    if (!result || !data || value === data.values[index]) return;
+
+    const issueDelta = editCell(result, data, index, value);
+    if (issueDelta) {
+      setResult(
+        (current) =>
+          current && {
+            ...current,
+            issueCount: current.issueCount + issueDelta,
+          },
+      );
+    }
+    api.refreshCells({ force: true });
+    if (api.isAnyFilterPresent()) api.onFilterChanged();
+  }
+
   return (
     <main className="import-review">
       <header>
@@ -133,6 +164,7 @@ function App() {
               />
               Show only rows with issues
             </label>
+            <p>Double-click a cell or press Enter to edit.</p>
           </div>
           <section className="review-grid" aria-label="Imported data">
             <AgGridReact<ImportRow>
@@ -141,6 +173,8 @@ function App() {
               rowData={result.rows}
               columnDefs={columnDefs}
               defaultColDef={defaultColDef}
+              readOnlyEdit
+              onCellEditRequest={handleCellEdit}
               isExternalFilterPresent={isExternalFilterPresent}
               doesExternalFilterPass={doesExternalFilterPass}
               animateRows={false}

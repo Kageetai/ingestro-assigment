@@ -42,6 +42,12 @@
   }
 }
 
+.review-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .review-tools label {
   display: inline-flex;
   align-items: center;
@@ -53,16 +59,8 @@
   min-height: 0;
 }
 
-.review-grid .ag-cell {
-  white-space: pre;
-}
-
 .review-grid .invalid-cell {
   background: #fff0dc;
   color: #812c0d;
   box-shadow: inset 2px 0 #be5b26;
-}
-
-.review-grid .ag-tooltip {
-  white-space: pre-line;
 }
