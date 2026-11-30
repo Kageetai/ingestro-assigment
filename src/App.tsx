@@ -1,75 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import {
-  CellStyleModule,
-  ClientSideRowModelModule,
-  ExternalFilterModule,
-  RenderApiModule,
-  RowApiModule,
-  RowStyleModule,
-  TextEditorModule,
-  TextFilterModule,
-  TooltipModule,
-  themeQuartz,
-  type CellEditRequestEvent,
-  type ColDef,
-  type IRowNode,
-  type RowClassParams,
-} from "ag-grid-community";
-import { AgGridReact } from "ag-grid-react";
+import type { CellEditRequestEvent, RowClassParams } from "ag-grid-community";
+import type { AgGridReact } from "ag-grid-react";
+import { countryReplacement } from "./country";
+import { ImportGrid } from "./ImportGrid";
+import { NormalizeCountryDialog } from "./NormalizeCountryDialog";
 import {
   editCell,
-  normalizeCountry,
   validateRows,
   type ImportResult,
   type ImportRow,
 } from "./validation";
 import "./App.css";
-
-const modules = [
-  CellStyleModule,
-  ClientSideRowModelModule,
-  ExternalFilterModule,
-  RenderApiModule,
-  RowApiModule,
-  RowStyleModule,
-  TextEditorModule,
-  TextFilterModule,
-  TooltipModule,
-];
-const defaultColDef: ColDef<ImportRow> = {
-  filter: "agTextColumnFilter",
-  cellDataType: "text",
-  editable: true,
-  cellEditor: "agTextCellEditor",
-};
-const theme = themeQuartz.withParams({
-  accentColor: "#315bd4",
-  borderColor: "#dde3ed",
-  fontFamily: "inherit",
-  headerBackgroundColor: "#f3f6fb",
-  oddRowBackgroundColor: "#fafbfd",
-});
-
-const doesExternalFilterPass = ({ data }: IRowNode<ImportRow>) =>
-  Boolean(data?.issues);
-
-function buildColumnDefs(headers: string[] | undefined): ColDef<ImportRow>[] {
-  return (headers ?? []).map((header, index): ColDef<ImportRow> => {
-    const issueFor = (row?: ImportRow) => row?.issues?.[index];
-    return {
-      colId: String(index),
-      headerName: header,
-      valueGetter: ({ data }) => data?.values[index],
-      flex: header === "email" ? 2 : 1,
-      minWidth: header === "email" ? 235 : 125,
-      cellClassRules: {
-        "invalid-cell": ({ data }) => Boolean(issueFor(data)),
-      },
-      tooltipValueGetter: ({ data }) => issueFor(data),
-    };
-  });
-}
 
 function App() {
   const [file, setFile] = useState<File>();
@@ -110,7 +52,6 @@ function App() {
     return () => worker.terminate();
   }, [file]);
 
-  const columnDefs = useMemo(() => buildColumnDefs(headers), [headers]);
   const countryColumns = useMemo(
     () =>
       headers?.flatMap((header, index) =>
@@ -118,8 +59,6 @@ function App() {
       ) ?? [],
     [headers],
   );
-
-  const isExternalFilterPresent = useCallback(() => issuesOnly, [issuesOnly]);
 
   function trackChangedRow(row: ImportRow, original: string[]) {
     const changed = row.values.some((cell, index) => cell !== original[index]);
@@ -303,49 +242,19 @@ function App() {
               </button>
             )}
           </div>
-          <dialog
-            ref={normalizeDialog}
-            className="normalize-dialog"
-            aria-labelledby="normalize-title"
-            aria-describedby="normalize-description"
-            onClose={({ currentTarget }) => {
-              const confirmed = currentTarget.returnValue === "normalize";
-              currentTarget.returnValue = "";
-              if (confirmed) normalizeCountries();
-            }}
-          >
-            <h2 id="normalize-title">Normalize country codes?</h2>
-            <p id="normalize-description">
-              {affectedRowCount === 0
-                ? "No country codes need normalization."
-                : `This will replace country values in ${affectedRowCount.toLocaleString()} ${affectedRowCount === 1 ? "row" : "rows"} with uppercase two-letter country codes.`}
-            </p>
-            <form method="dialog">
-              <button value="cancel">
-                {affectedRowCount ? "Cancel" : "Close"}
-              </button>
-              {affectedRowCount > 0 && (
-                <button value="normalize">Normalize</button>
-              )}
-            </form>
-          </dialog>
-          <section className="review-grid" aria-label="Imported data">
-            <AgGridReact<ImportRow>
-              ref={gridRef}
-              modules={modules}
-              theme={theme}
-              rowData={result.rows}
-              getRowClass={getRowClass}
-              columnDefs={columnDefs}
-              defaultColDef={defaultColDef}
-              readOnlyEdit
-              onCellEditRequest={handleCellEdit}
-              isExternalFilterPresent={isExternalFilterPresent}
-              doesExternalFilterPass={doesExternalFilterPass}
-              animateRows={false}
-              tooltipShowDelay={250}
-            />
-          </section>
+          <NormalizeCountryDialog
+            normalizeDialog={normalizeDialog}
+            affectedRowCount={affectedRowCount}
+            onConfirm={normalizeCountries}
+          />
+          <ImportGrid
+            gridRef={gridRef}
+            headers={result.headers}
+            rows={result.rows}
+            issuesOnly={issuesOnly}
+            getRowClass={getRowClass}
+            onCellEditRequest={handleCellEdit}
+          />
         </>
       )}
     </main>
@@ -353,8 +262,3 @@ function App() {
 }
 
 export default App;
-
-function countryReplacement(value: string) {
-  const normalized = normalizeCountry(value);
-  return normalized === value ? undefined : normalized;
-}
