@@ -44,7 +44,7 @@
 
 .review-tools {
   display: flex;
-  flex-direction: column;
+  justify-content: space-between;
   gap: 16px;
 }
 
@@ -63,4 +63,13 @@
   background: #fff0dc;
   color: #812c0d;
   box-shadow: inset 2px 0 #be5b26;
+}
+
+.change-controls {
+  display: flex;
+  gap: 16px;
+}
+
+.review-grid .ag-row.changed-row {
+  background-color: #e7f1ff;
 }
